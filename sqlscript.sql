@@ -1,0 +1,133 @@
+-- DELETE FROM BATTLES
+-- WHERE  DATE_PART('day' , battle_time) <> 15;
+
+SELECT *FROM battles ORDER BY battle_time desc LIMIT 10
+------------------------------------------------------------------------------------------------------винрейт персонажей
+-- SELECT player_brawler, SUM(final_result)::float / COUNT(*) AS win_rate, COUNT(*) AS cnt
+-- FROM (
+--     SELECT player_brawler,
+--            CASE
+--                WHEN (result = 'victory' OR trophy_change > 0) AND player_team = 1 THEN 1
+--                WHEN (result = 'defeat' OR trophy_change < 0) AND player_team <> 1 THEN 1
+--                WHEN (result = 'victory' OR trophy_change > 0) AND player_team <> 1 THEN 0
+--                WHEN (result = 'defeat' OR trophy_change < 0) AND player_team = 1 THEN 0
+--                ELSE NULL  -- важно: CASE должен всегда иметь ELSE
+--            END AS final_result
+--     FROM battles A
+--     INNER JOIN players B ON A.battle_id = B.battle_id
+--     WHERE mode NOT IN ('trioShowdown', 'duels', 'soloShowdown', 'duoShowdown')
+-- ) Q
+-- GROUP BY player_brawler
+-- ORDER BY win_rate DESC
+
+----------------------------------------------------------------------------------винрейт персонажей относительно других
+-- WITH team1_view AS (
+--     SELECT
+--         B.player_brawler,
+--         COUNT(B.player_brawler) AS total_count_1,
+--         COUNT(C.battle_id)::FLOAT / NULLIF(COUNT(B.player_brawler), 0)::FLOAT AS winrate_1
+--     FROM BATTLES A
+--     JOIN PLAYERS B ON A.battle_id = B.battle_id
+--     LEFT JOIN BATTLES C ON A.battle_id = C.battle_id AND C.result = 'victory'
+--     WHERE A.battle_id IN (
+--         SELECT C.battle_id
+--         FROM BATTLES C
+--         JOIN PLAYERS D ON C.battle_id = D.battle_id
+--         WHERE D.player_brawler = 'MORTIS' ---------------------------------------------------------------- заменить бойца
+--           AND D.player_team = 1
+--           AND C.mode NOT IN ('trioShowdown', 'duels', 'soloShowdown', 'duoShowdown')
+--     )
+--     AND B.player_team = 2
+--     AND A.mode NOT IN ('trioShowdown', 'duels', 'soloShowdown', 'duoShowdown')
+--     GROUP BY B.player_brawler
+-- ),
+--
+-- team2_view AS (
+--     SELECT
+--         B.player_brawler,
+--         COUNT(B.player_brawler) AS total_count_2,
+--         COUNT(C.battle_id)::FLOAT / NULLIF(COUNT(B.player_brawler), 0)::FLOAT AS winrate_2
+--     FROM BATTLES A
+--     JOIN PLAYERS B ON A.battle_id = B.battle_id
+--     LEFT JOIN BATTLES C ON A.battle_id = C.battle_id AND C.result = 'defeat'
+--     WHERE A.battle_id IN (
+--         SELECT C.battle_id
+--         FROM BATTLES C
+--         JOIN PLAYERS D ON C.battle_id = D.battle_id
+--         WHERE D.player_brawler = 'MORTIS' ---------------------------------------------------------------- заменить бойца
+--           AND D.player_team = 2
+--           AND C.mode NOT IN ('trioShowdown', 'duels', 'soloShowdown', 'duoShowdown')
+--     )
+--     AND B.player_team = 1
+--     AND A.mode NOT IN ('trioShowdown', 'duels', 'soloShowdown', 'duoShowdown')
+--     GROUP BY B.player_brawler
+-- )
+--
+-- SELECT
+--     COALESCE(t1.player_brawler, t2.player_brawler) AS player_brawler,
+--     (COALESCE(t1.winrate_1, 0) * COALESCE(t1.total_count_1, 0) + COALESCE(t2.winrate_2, 0) * COALESCE(t2.total_count_2, 0))
+--     / NULLIF(COALESCE(t1.total_count_1, 0) + COALESCE(t2.total_count_2, 0), 0) AS mortis_winrate,
+--     COALESCE(t1.total_count_1, 0) + COALESCE(t2.total_count_2, 0) AS total_count
+-- FROM team1_view t1
+-- FULL OUTER JOIN team2_view t2
+-- ON t1.player_brawler = t2.player_brawler
+-- ORDER BY total_count DESC, mortis_winrate DESC;
+
+-----------------------------------------------------------------------------------------------------------лучшие сетапы
+-- WITH PLAYERS_WITH_RANK AS (SELECT *
+--                            FROM ( SELECT B.battle_id, A.player_team, A.player_tag, A.player_brawler, ROW_NUMBER() OVER(PARTITION BY A.battle_id, player_team ORDER BY player_tag) AS rnk
+--                            FROM PLAYERS A INNER JOIN BATTLES B
+--                            ON A.battle_id = B.battle_id
+--                            WHERE mode NOT IN ('trioShowdown', 'duels', 'soloShowdown', 'duoShowdown'))M
+--                            WHERE rnk <= 3
+-- ),
+-- DRAFTS_AND_WINS AS (SELECT player_brawler AS brawler_1,
+--                            (SELECT player_brawler
+--                             FROM PLAYERS_WITH_RANK
+--                             WHERE PLAYERS_WITH_RANK.battle_id = A.battle_id
+--                               AND rnk = 2
+--                               AND PLAYERS_WITH_RANK.player_team = B.player_team) AS brawler_2,
+--                            (SELECT player_brawler
+--                             FROM PLAYERS_WITH_RANK
+--                             WHERE PLAYERS_WITH_RANK.battle_id = A.battle_id
+--                               AND rnk = 3
+--                               AND PLAYERS_WITH_RANK.player_team = B.player_team) AS brawler_3,
+--                            CASE
+--                                WHEN result = 'victory' OR trophy_change > 0
+--                                    THEN 1
+--                                ELSE 0
+--                                END victory,
+--                            map, mode
+--                     FROM BATTLES A
+--                              INNER JOIN PLAYERS_WITH_RANK B
+--                                         ON A.battle_id = B.battle_id
+--                     WHERE rnk = 1),
+--
+-- SORTED_DRAFTS_AND_WINS AS (
+--                     SELECT
+--                     LEAST(brawler_1, brawler_2, brawler_3) AS brawler_1_sorted,
+--
+--                     CASE
+--                         WHEN (brawler_1 > brawler_2 AND brawler_1 < brawler_3) OR (brawler_1 < brawler_2 AND brawler_1 > brawler_3) THEN brawler_1
+--                         WHEN (brawler_2 > brawler_1 AND brawler_2 < brawler_3) OR (brawler_2 < brawler_1 AND brawler_2 > brawler_3) THEN brawler_2
+--                         ELSE brawler_3
+--                     END AS brawler_2_sorted,
+--
+--                     GREATEST(brawler_1, brawler_2, brawler_3) AS brawler_3_sorted,
+--                     victory, map, mode
+--                     FROM DRAFTS_AND_WINS
+-- )
+--
+-- SELECT *
+-- FROM (SELECT mode,
+--              map,
+--              brawler_1_sorted,
+--              brawler_2_sorted,
+--              brawler_3_sorted,
+--              SUM(victory::FLOAT) / COALESCE(COUNT(*), 1)::FLOAT AS win_rate,
+--              COALESCE(COUNT(*), 1)                              AS total_count
+--       FROM SORTED_DRAFTS_AND_WINS
+--       GROUP BY brawler_1_sorted, brawler_2_sorted, brawler_3_sorted,map, mode
+-- ) Q
+-- WHERE total_count > 10
+-- ORDER BY total_count, win_rate DESC
